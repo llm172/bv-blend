@@ -33,7 +33,8 @@ export RAY_GRPC_SERVER_MAX_CONCURRENT_STREAMS=1000
 
 unset VLLM_ATTENTION_BACKEND
 eval "$(conda shell.bash hook)"
-conda activate env_name
+CONDA_ENV=${CONDA_ENV:-env_name}
+conda activate "$CONDA_ENV"
 
 # System status pre-check
 echo "=== System Status Check ==="
@@ -61,16 +62,15 @@ cd ./
 export CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7
 
 # ====== Data & Model ======
-TRAIN_FILES=./data/train.parquet
-VAL_FILES=./data/val.parquet
-MODEL_PATH=./models/model_name
+TRAIN_FILES=${TRAIN_FILES:-./data/train.with_bv_clusters.parquet}
+VAL_FILES=${VAL_FILES:-./data/val.parquet}
+MODEL_PATH=${MODEL_PATH:-./models/model_name}
 
 # ====== Core Parameters ======
 TP=2
 GPU_MEM_UTIL=0.70
-ROLLOUT_N=4
+ROLLOUT_N=8
 TEMP=1.0
-VAL_TEMP=0.6
 
 # Batch Size
 TRAIN_BSZ=16
@@ -105,8 +105,18 @@ python -m verl.trainer.main_ppo \
   data.max_prompt_length=$MAX_PROMPT_LEN \
   data.max_response_length=$MAX_RESP_LEN \
   \
+  actor_rollout_ref.model.path=$MODEL_PATH \
   actor_rollout_ref.actor.optim.lr=5e-7 \
   actor_rollout_ref.actor.use_kl_loss=True \
   actor_rollout_ref.actor.kl_loss_coef=0.01 \
+  actor_rollout_ref.actor.entropy_coeff=0.01 \
+  actor_rollout_ref.actor.ppo_mini_batch_size=$PPO_MINI \
+  actor_rollout_ref.actor.ppo_micro_batch_size_per_gpu=$PPO_MICRO_PER_GPU \
+  actor_rollout_ref.rollout.tensor_model_parallel_size=$TP \
+  actor_rollout_ref.rollout.gpu_memory_utilization=$GPU_MEM_UTIL \
+  actor_rollout_ref.rollout.n=$ROLLOUT_N \
+  actor_rollout_ref.rollout.temperature=$TEMP \
+  actor_rollout_ref.rollout.log_prob_micro_batch_size_per_gpu=$LOGPROB_MICRO_PER_GPU \
+  actor_rollout_ref.ref.log_prob_micro_batch_size_per_gpu=$LOGPROB_MICRO_PER_GPU \
   \
-  trainer.logger=["console","wandb"]
+  'trainer.logger=["console","wandb"]'

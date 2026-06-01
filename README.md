@@ -17,9 +17,10 @@ BV-Blend is a critic-free advantage estimator for RL with verifiable rewards (RL
   - unseen clusters use pure prompt-local normalization for the current batch;
   - historical EMA state is initialized after the current advantages are computed.
 - **verl-friendly API**:
-  - `compute_bv_blend_outcome_advantage(...)` follows verl's outcome-reward style;
-  - `compute_grpo_outcome_advantage(...)` is included for local comparison;
-  - `BVBlendEMAState.state_dict()` / `load_state_dict()` make checkpointing straightforward.
+- `compute_bv_blend_outcome_advantage(...)` follows verl's outcome-reward style;
+- `compute_grpo_outcome_advantage(...)` is included for local comparison;
+- `BVBlendEMAState.state_dict()` / `load_state_dict()` make checkpointing straightforward;
+- a process-local default EMA cache preserves history when the function is called through verl's registry without an explicit state object.
 - **Runnable fallback clustering**:
   - production training should pass semantic K-means cluster IDs;
   - if cluster IDs are absent, the implementation falls back to a deterministic hash of the prompt UID so the code remains runnable.
@@ -30,6 +31,8 @@ BV-Blend is a critic-free advantage estimator for RL with verifiable rewards (RL
 - `verl/trainer/config/algorithm.py`: algorithm dataclass and BV-Blend hyperparameters.
 - `verl/trainer/config/ppo_trainer.yaml`: default PPO/BV-Blend config.
 - `run_onpolicy_drgrpo_wandb.sh`: example on-policy RLVR launch script.
+- `scripts/build_bv_blend_clusters.py`: frozen-encoder K-means preprocessing for semantic prompt clusters.
+- `requirements.txt`: minimal local requirements for the lightweight implementation and tests.
 
 ## Recommended Configuration
 
@@ -48,11 +51,29 @@ algorithm:
   advantage_normalization: False
 ```
 
-For the best expected results, precompute semantic cluster IDs with the same frozen prompt encoder and K-means codebook used by your training split, then feed those IDs into the trainer as `cluster_ids` or `bv_blend_cluster_id`. The deterministic UID hash fallback is only a safety path.
+For the best expected results, precompute semantic cluster IDs with the same frozen prompt encoder and K-means codebook used by your training split, then feed those IDs into the trainer as `cluster_ids`, `cluster_id`, `bv_blend_cluster_ids`, or `bv_blend_cluster_id`. The deterministic UID hash fallback is only a safety path.
+
+## Build Semantic Clusters
+
+```bash
+pip install -r requirements-clustering.txt
+
+python scripts/build_bv_blend_clusters.py \
+  --input ./data/train.parquet \
+  --output ./data/train.with_bv_clusters.parquet \
+  --prompt-column prompt \
+  --encoder sentence-transformers/all-MiniLM-L6-v2 \
+  --num-clusters 1024 \
+  --codebook ./data/bv_blend_codebook.npz
+```
+
+Use the output table for training so the trainer can read `bv_blend_cluster_id`.
 
 ## Usage
 
 ```bash
+pip install -r requirements.txt
+
 python -m verl.trainer.main_ppo \
   --config-name=ppo_trainer \
   algorithm.adv_estimator=bv_blend \
@@ -63,7 +84,8 @@ python -m verl.trainer.main_ppo \
   algorithm.bv_blend_V_prior=0.25 \
   algorithm.bv_blend_delta_N=1.0 \
   algorithm.bv_blend_delta=1e-8 \
-  algorithm.advantage_normalization=False
+  algorithm.advantage_normalization=False \
+  data.train_files=./data/train.with_bv_clusters.parquet
 ```
 
 ## Requirements
@@ -109,7 +131,7 @@ This repository keeps a lightweight verl-compatible implementation surface. In a
 - `token_level_rewards`
 - `response_mask`
 - prompt UID/index for prompt-local grouping
-- semantic cluster IDs for historical moments
+- semantic cluster IDs for historical moments (`cluster_ids`, `cluster_id`, `bv_blend_cluster_ids`, or `bv_blend_cluster_id`)
 - one persistent `BVBlendEMAState` per trainer run
 
 The implementation computes advantages from the pre-update EMA state before mutating the EMA buffers. If your trainer recomputes advantages during multiple PPO epochs, set `update_state=False` and call `state.update_from_batch(cluster_ids, rewards)` once after the optimizer update.

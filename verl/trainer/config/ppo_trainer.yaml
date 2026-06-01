@@ -55,6 +55,8 @@ data:
 
 # Actor, Rollout, and Reference model configuration
 actor_rollout_ref:
+  model:
+    path: ./models/model_name
   actor:
     optim:
       lr: 5e-7
@@ -68,7 +70,7 @@ actor_rollout_ref:
     name: vllm
     tensor_model_parallel_size: 2
     gpu_memory_utilization: 0.70
-    n: 4
+    n: 8
     temperature: 1.0
     log_prob_micro_batch_size_per_gpu: 1
   ref:

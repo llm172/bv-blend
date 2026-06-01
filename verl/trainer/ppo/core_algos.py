@@ -21,6 +21,7 @@ class AdvantageEstimator(str, enum.Enum):
 
 
 ADV_ESTIMATOR_REGISTRY: dict[str, Any] = {}
+_BV_BLEND_STATE_CACHE: dict[tuple[Any, ...], "BVBlendEMAState"] = {}
 
 
 def register_adv_est(name_or_enum: str | AdvantageEstimator):
@@ -187,6 +188,31 @@ def build_bv_blend_state(config: Any = None, device: Optional[torch.device] = No
     )
 
 
+def _bv_blend_state_cache_key(config: Any = None, device: Optional[torch.device] = None) -> tuple[Any, ...]:
+    return (
+        str(torch.device("cpu") if device is None else torch.device(device)),
+        int(_config_get(config, "bv_blend_K", _config_get(config, "bv_blend_num_clusters", 1024))),
+        float(_config_get(config, "bv_blend_gamma", 0.9)),
+        float(_config_get(config, "bv_blend_T", _config_get(config, "bv_blend_temperature", 0.1))),
+        float(_config_get(config, "bv_blend_N0", _config_get(config, "bv_blend_n0", 8.0))),
+        float(_config_get(config, "bv_blend_V_prior", _config_get(config, "bv_blend_v_prior", 0.25))),
+        float(_config_get(config, "bv_blend_delta_N", _config_get(config, "bv_blend_delta_n", 1.0))),
+        float(_config_get(config, "bv_blend_delta", 1e-8)),
+    )
+
+
+def get_default_bv_blend_state(config: Any = None, device: Optional[torch.device] = None) -> BVBlendEMAState:
+    key = _bv_blend_state_cache_key(config, device)
+    if key not in _BV_BLEND_STATE_CACHE:
+        _BV_BLEND_STATE_CACHE[key] = build_bv_blend_state(config, device=device)
+    return _BV_BLEND_STATE_CACHE[key]
+
+
+def reset_default_bv_blend_state(config: Any = None, device: Optional[torch.device] = None) -> None:
+    key = _bv_blend_state_cache_key(config, device)
+    _BV_BLEND_STATE_CACHE.pop(key, None)
+
+
 def _as_list(index: Any) -> list[Any]:
     if isinstance(index, torch.Tensor):
         return index.detach().cpu().view(-1).tolist()
@@ -255,6 +281,27 @@ def _coerce_cluster_ids(
     return ids
 
 
+def _lookup_optional_field(container: Any, names: tuple[str, ...]) -> Any:
+    if container is None:
+        return None
+    for name in names:
+        if isinstance(container, dict) and name in container:
+            return container[name]
+        if hasattr(container, name):
+            return getattr(container, name)
+    return None
+
+
+def _resolve_cluster_ids(cluster_ids: Any, non_tensor_batch: Any = None, batch: Any = None) -> Any:
+    if cluster_ids is not None:
+        return cluster_ids
+    names = ("bv_blend_cluster_id", "bv_blend_cluster_ids", "cluster_id", "cluster_ids")
+    from_non_tensor = _lookup_optional_field(non_tensor_batch, names)
+    if from_non_tensor is not None:
+        return from_non_tensor
+    return _lookup_optional_field(batch, names)
+
+
 @register_adv_est(AdvantageEstimator.GRPO)
 def compute_grpo_outcome_advantage(
     token_level_rewards: torch.Tensor,
@@ -284,6 +331,9 @@ def compute_bv_blend_outcome_advantage(
     cluster_ids: Any = None,
     config: Optional[Any] = None,
     update_state: Optional[bool] = None,
+    non_tensor_batch: Any = None,
+    batch: Any = None,
+    **_: Any,
 ) -> Tuple[torch.Tensor, torch.Tensor]:
     """Compute BV-Blend outcome advantages and optionally update EMA state.
 
@@ -303,12 +353,13 @@ def compute_bv_blend_outcome_advantage(
 
     device = token_level_rewards.device
     if ema_state is None:
-        ema_state = build_bv_blend_state(config, device=device)
+        ema_state = get_default_bv_blend_state(config, device=device)
     elif ema_state.device != device:
         ema_state.to(device)
 
     if update_state is None:
         update_state = bool(_config_get(config, "bv_blend_update_state", True))
+    cluster_ids = _resolve_cluster_ids(cluster_ids, non_tensor_batch=non_tensor_batch, batch=batch)
 
     with torch.no_grad():
         scores = token_level_rewards.sum(dim=-1).to(dtype=ema_state.dtype)
@@ -366,9 +417,23 @@ def compute_advantage(
     if estimator == AdvantageEstimator.BV_BLEND:
         if prompt_indices is None:
             raise ValueError("prompt_indices is required for BV-Blend")
+        if returns.dim() == 1 and response_mask is not None and response_mask.dim() == 2:
+            scalar_rewards = returns.unsqueeze(-1)
+            scalar_mask = torch.ones_like(scalar_rewards)
+            scalar_advantages, _ = compute_bv_blend_outcome_advantage(
+                token_level_rewards=scalar_rewards,
+                response_mask=scalar_mask,
+                index=prompt_indices,
+                ema_state=bv_blend_ema_state,
+                cluster_ids=cluster_ids,
+                config=config,
+            )
+            token_advantages = scalar_advantages * response_mask
+            return token_advantages, token_advantages
+
         rewards = returns if returns.dim() == 2 else returns.unsqueeze(-1)
         mask = torch.ones_like(rewards) if response_mask is None else response_mask
-        return compute_bv_blend_outcome_advantage(
+        advantages_out, returns_out = compute_bv_blend_outcome_advantage(
             token_level_rewards=rewards,
             response_mask=mask,
             index=prompt_indices,
@@ -376,6 +441,10 @@ def compute_advantage(
             cluster_ids=cluster_ids,
             config=config,
         )
+        if response_mask is not None and advantages_out.shape[-1] == 1 and response_mask.shape[-1] != 1:
+            advantages_out = advantages_out * response_mask
+            returns_out = advantages_out
+        return advantages_out, returns_out
 
     if advantage_normalization:
         advantages = _legacy_whiten(advantages)

@@ -1,6 +1,4 @@
-import torch
 from verl.trainer.ppo.core_algos import AdvantageEstimator, build_bv_blend_state, compute_advantage
-from verl.trainer.config.algorithm import AlgoConfig
 
 class PPOTrainer:
     def __init__(self, cfg):
