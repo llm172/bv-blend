@@ -89,9 +89,14 @@ MAX_RESP_LEN=4096
 python -m verl.trainer.main_ppo \
   --config-name=ppo_trainer \
   algorithm.adv_estimator=bv_blend \
-  algorithm.bv_blend_window_size=100 \
-  algorithm.bv_blend_num_prompts=10000 \
-  algorithm.advantage_normalization=True \
+  algorithm.bv_blend_K=1024 \
+  algorithm.bv_blend_gamma=0.9 \
+  algorithm.bv_blend_T=0.1 \
+  algorithm.bv_blend_N0=8.0 \
+  algorithm.bv_blend_V_prior=0.25 \
+  algorithm.bv_blend_delta_N=1.0 \
+  algorithm.bv_blend_delta=1e-8 \
+  algorithm.advantage_normalization=False \
   \
   data.train_files=$TRAIN_FILES \
   data.val_files=$VAL_FILES \

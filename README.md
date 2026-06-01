@@ -1,83 +1,119 @@
-# BV-Blend Implementation
+# BV-Blend
 
-This repository contains the implementation of BV-Blend: SEM-driven blending of historical and prompt-local baselines for reinforcement learning in large language models (LLMs).
+This repository contains the official implementation of **BV-Blend: Uncertainty-Weighted Historical Baselines for Stable Critic-Free RL with Verifiable Rewards**, accepted by **ACL 2026 Findings**.
 
-## Overview
+Authors: Yupeng Chang, Yuan Wu, and Yi Chang.
 
-BV-Blend is a novel advantage estimation method that combines historical statistics with prompt-local baselines to improve the stability and performance of RL training for LLMs. It uses exponential moving average (EMA) to maintain historical statistics and standard error of the mean (SEM) to dynamically adjust the blending weight between historical and local baselines.
+BV-Blend is a critic-free advantage estimator for RL with verifiable rewards (RLVR). It stabilizes GRPO-style training by blending prompt-local rollout statistics with semantic-cluster-conditioned historical reward moments, using a standard-error-of-the-mean (SEM) confidence weight.
 
-## Key Features
+## What Is Implemented
 
-- **SEM-driven blending**: Dynamically adjusts the weight between historical and prompt-local baselines based on the uncertainty of historical statistics
-- **EMA-based historical statistics**: Maintains efficient and robust historical statistics using exponential moving average
-- **Unified variance estimation**: Blends both baseline and variance statistics for more stable advantage computation
-- **Easy integration**: Seamlessly integrates with existing RL algorithms like PPO, GRPO, etc.
+- **Paper-faithful BV-Blend advantage estimation**:
+  - prompt-local reward mean and variance per rollout group;
+  - cluster-conditioned EMA mean, second raw moment, and effective mass;
+  - SEM confidence weight `w_k = exp(-SEM_hist(k) / T)`;
+  - one final standardization with the blended baseline and blended scale.
+- **Cold-start behavior from the paper**:
+  - unseen clusters use pure prompt-local normalization for the current batch;
+  - historical EMA state is initialized after the current advantages are computed.
+- **verl-friendly API**:
+  - `compute_bv_blend_outcome_advantage(...)` follows verl's outcome-reward style;
+  - `compute_grpo_outcome_advantage(...)` is included for local comparison;
+  - `BVBlendEMAState.state_dict()` / `load_state_dict()` make checkpointing straightforward.
+- **Runnable fallback clustering**:
+  - production training should pass semantic K-means cluster IDs;
+  - if cluster IDs are absent, the implementation falls back to a deterministic hash of the prompt UID so the code remains runnable.
 
-## Implementation Details
+## Core Files
 
-### Core Components
+- `verl/trainer/ppo/core_algos.py`: BV-Blend EMA state, GRPO baseline, BV-Blend advantage computation.
+- `verl/trainer/config/algorithm.py`: algorithm dataclass and BV-Blend hyperparameters.
+- `verl/trainer/config/ppo_trainer.yaml`: default PPO/BV-Blend config.
+- `run_onpolicy_drgrpo_wandb.sh`: example on-policy RLVR launch script.
 
-1. **BVBlendEMAState**: Manages EMA-based historical statistics for clusters
-2. **compute_bv_blend_outcome_advantage**: Implements the BV-Blend advantage estimation algorithm
-3. **Cluster assignment**: Uses a simple hash-based cluster assignment for demonstration purposes
+## Recommended Configuration
 
-### Configuration Parameters
+The defaults are set for sparse binary verifier rewards:
 
-- `bv_blend_K`: Number of clusters for historical statistics
-- `bv_blend_gamma`: EMA rate for updating historical statistics
-- `bv_blend_T`: Temperature for confidence mapping
-- `bv_blend_N0`: Initial effective count for uninitialized clusters
-- `bv_blend_V_prior`: Initial prior variance for uninitialized clusters
-- `bv_blend_delta_N`: Small value to avoid division by zero in SEM calculation
-- `bv_blend_delta`: Small value to avoid division by zero in advantage computation
+```yaml
+algorithm:
+  adv_estimator: bv_blend
+  bv_blend_K: 1024
+  bv_blend_gamma: 0.9
+  bv_blend_T: 0.1
+  bv_blend_N0: 8.0
+  bv_blend_V_prior: 0.25
+  bv_blend_delta_N: 1.0
+  bv_blend_delta: 1e-8
+  advantage_normalization: False
+```
+
+For the best expected results, precompute semantic cluster IDs with the same frozen prompt encoder and K-means codebook used by your training split, then feed those IDs into the trainer as `cluster_ids` or `bv_blend_cluster_id`. The deterministic UID hash fallback is only a safety path.
 
 ## Usage
-
-### Basic Usage
-
-To use BV-Blend in your RL training, set the advantage estimator to `bv_blend` in your configuration:
 
 ```bash
 python -m verl.trainer.main_ppo \
   --config-name=ppo_trainer \
   algorithm.adv_estimator=bv_blend \
-  +algorithm.bv_blend_K=100 \
-  +algorithm.bv_blend_gamma=0.99 \
-  +algorithm.bv_blend_T=0.1 \
-  +algorithm.bv_blend_N0=10.0 \
-  +algorithm.bv_blend_V_prior=1.0 \
-  +algorithm.bv_blend_delta_N=1.0 \
-  +algorithm.bv_blend_delta=1e-6 \
-  # Other configuration parameters
+  algorithm.bv_blend_K=1024 \
+  algorithm.bv_blend_gamma=0.9 \
+  algorithm.bv_blend_T=0.1 \
+  algorithm.bv_blend_N0=8.0 \
+  algorithm.bv_blend_V_prior=0.25 \
+  algorithm.bv_blend_delta_N=1.0 \
+  algorithm.bv_blend_delta=1e-8 \
+  algorithm.advantage_normalization=False
 ```
-
-### Advanced Usage
-
-For more advanced usage, you can modify the cluster assignment strategy to use a real encoder and K-means codebook instead of the simple hash-based approach.
 
 ## Requirements
 
+- Python 3.10+
 - PyTorch
-- Ray
-- Hydra
-- vLLM (for efficient inference)
-- wandb (for experiment tracking)
+- Hydra and OmegaConf for the lightweight local launcher
+- A full verl environment with Ray, vLLM, Transformers, Accelerate, and wandb for distributed PPO training
 
-## Training Stability
+## Direct API Example
 
-BV-Blend has been designed to improve training stability by:
+```python
+import torch
+from verl.trainer.ppo.core_algos import (
+    BVBlendEMAState,
+    compute_bv_blend_outcome_advantage,
+)
 
-1. **Normalizing advantages**: Applying mean and standard deviation normalization to advantages
-2. **Blending variances**: Incorporating both historical and local variance statistics
-3. **Dynamic weighting**: Adjusting blending weight based on historical uncertainty
-4. **Robust initialization**: Using prior values for uninitialized clusters
+state = BVBlendEMAState(num_clusters=1024, gamma=0.9, temperature=0.1)
 
-## Experiment Results
+token_level_rewards = torch.tensor([
+    [1.0, 0.0],
+    [0.0, 0.0],
+    [0.0, 0.0],
+])
+response_mask = torch.ones_like(token_level_rewards)
+prompt_uid = ["p0", "p0", "p1"]
+cluster_ids = torch.tensor([7, 7, 42])
 
-BV-Blend has been evaluated on various reasoning tasks and shows improved stability and performance compared to traditional advantage estimation methods.
+advantages, returns = compute_bv_blend_outcome_advantage(
+    token_level_rewards=token_level_rewards,
+    response_mask=response_mask,
+    index=prompt_uid,
+    cluster_ids=cluster_ids,
+    ema_state=state,
+)
+```
+
+## Notes For Full verl Training
+
+This repository keeps a lightweight verl-compatible implementation surface. In a full verl checkout, wire `compute_bv_blend_outcome_advantage` into the existing advantage-estimator registry and pass:
+
+- `token_level_rewards`
+- `response_mask`
+- prompt UID/index for prompt-local grouping
+- semantic cluster IDs for historical moments
+- one persistent `BVBlendEMAState` per trainer run
+
+The implementation computes advantages from the pre-update EMA state before mutating the EMA buffers. If your trainer recomputes advantages during multiple PPO epochs, set `update_state=False` and call `state.update_from_batch(cluster_ids, rewards)` once after the optimizer update.
 
 ## License
 
-This implementation is provided for research purposes only.
-
-
+This implementation is provided for research use.

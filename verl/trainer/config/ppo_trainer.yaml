@@ -22,9 +22,15 @@ algorithm:
   pf_ppo:
     reweight_method: pow
     weight_pow: 2.0
-  bv_blend_window_size: 100
-  bv_blend_num_prompts: 10000
-  advantage_normalization: True
+  bv_blend_K: 1024
+  bv_blend_gamma: 0.9
+  bv_blend_T: 0.1
+  bv_blend_N0: 8.0
+  bv_blend_V_prior: 0.25
+  bv_blend_delta_N: 1.0
+  bv_blend_delta: 1e-8
+  bv_blend_update_state: True
+  advantage_normalization: False
 
 # Trainer configuration
 trainer:

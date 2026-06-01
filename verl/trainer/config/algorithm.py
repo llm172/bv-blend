@@ -1,5 +1,4 @@
 from dataclasses import dataclass, field
-from typing import Optional
 
 @dataclass
 class KLControlConfig:
@@ -35,6 +34,13 @@ class AlgoConfig:
         "reweight_method": "pow",
         "weight_pow": 2.0
     })
-    bv_blend_window_size: int = 100
-    bv_blend_num_prompts: int = 10000
-    advantage_normalization: bool = True
+    # BV-Blend: semantic-cluster-conditioned historical moments.
+    bv_blend_K: int = 1024
+    bv_blend_gamma: float = 0.9
+    bv_blend_T: float = 0.1
+    bv_blend_N0: float = 8.0
+    bv_blend_V_prior: float = 0.25
+    bv_blend_delta_N: float = 1.0
+    bv_blend_delta: float = 1e-8
+    bv_blend_update_state: bool = True
+    advantage_normalization: bool = False
