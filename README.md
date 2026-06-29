@@ -136,6 +136,20 @@ This repository keeps a lightweight verl-compatible implementation surface. In a
 
 The implementation computes advantages from the pre-update EMA state before mutating the EMA buffers. If your trainer recomputes advantages during multiple PPO epochs, set `update_state=False` and call `state.update_from_batch(cluster_ids, rewards)` once after the optimizer update.
 
+## Citation
+
+If this repository is helpful for your research, please cite:
+
+```bibtex
+@inproceedings{chang2026bv,
+  title={BV-Blend: Uncertainty-Weighted Historical Baselines for Stable Critic-Free RL with Verifiable Rewards},
+  author={Chang, Yupeng and Wu, Yuan and Chang, Yi},
+  booktitle={Findings of the Association for Computational Linguistics: ACL 2026},
+  pages={1706--1725},
+  year={2026}
+}
+```
+
 ## License
 
 This implementation is provided for research use.
